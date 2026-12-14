@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Next movie near me</title>
+<style>
+  :root { color-scheme: light dark; --bg: light-dark(#f7f7f5, #141416); --card: light-dark(#fff, #1f1f23);
+    --text: light-dark(#1b1b1d, #f1f1f2); --dim: light-dark(#5f5f66, #a5a5ad); --line: light-dark(#dededb, #35353b);
+    --accent: light-dark(#b3122a, #ff7d8c); }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 720px; padding: 24px 16px 48px; background: var(--bg); color: var(--text);
+    font: 16px/1.45 system-ui, sans-serif; }
+  h1 { font-size: 1.6rem; margin: 0 0 16px; }
+  h2 { font-size: 1.15rem; margin: 0; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  select, button, input { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 12px; }
+  input { width: 180px; }
+  button { cursor: pointer; }
+  #status { color: var(--dim); margin: 16px 0; }
+  .movie { display: flex; gap: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px; margin-bottom: 12px; }
+  .movie img { width: 72px; border-radius: 6px; align-self: flex-start; }
+  .body { flex: 1; min-width: 0; }
+  .dim { color: var(--dim); font-size: .9rem; }
+  .showing { display: flex; gap: 12px; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+  .when { min-width: 84px; font-variant-numeric: tabular-nums; }
+  .when strong { display: block; color: var(--accent); }
+  .where { flex: 1; min-width: 0; }
+  a { color: var(--accent); white-space: nowrap; }
+</style>
+<h1>Next movie near me</h1>
+<form class="controls" id="form">
+  <label>Near <input id="town" autocomplete="off" placeholder="Burbank, CA" required></label>
+  <label>within
+    <select id="miles"><option value="5">5 miles</option><option value="15" selected>15 miles</option>
+      <option value="30">30 miles</option></select></label>
+  <label>starting in
+    <select id="window"><option value="30">30 min</option><option value="45">45 min</option>
+      <option value="60">1 hour</option><option value="120">2 hours</option></select></label>
+  <button>Find movies</button>
+</form>
+<p id="status" role="status"></p>
+<main id="list"></main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, ...kids) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  n.append(...kids.filter((k) => k !== null && k !== ''));
+  return n;
+};
+const fields = ['town', 'miles', 'window'];
+for (const id of fields) {
+  const saved = localStorage.getItem(id);
+  if (saved && (id === 'town' || [...$(id).options].some((o) => o.value === saved))) $(id).value = saved;
+  if (id !== 'town') $(id).onchange = () => load();
+}
+
+function showingRow(s, now) {
+  const mins = Math.max(0, Math.floor((s.start - now) / 60000));
+  const time = new Date(s.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const distance = s.miles < 1 ? 'under 1 mi' : `${Math.round(s.miles)} mi`;
+  const link = el('a', '', s.linkText);
+  link.href = s.url; link.target = '_blank'; link.rel = 'noopener';
+  return el('div', 'showing', el('div', 'when', el('strong', '', `in ${mins} min`), time),
+    el('div', 'where', s.theatre, el('div', 'dim', [distance, s.format].filter(Boolean).join(' · '))), link);
+}
+
+function movieCard(m, now) {
+  let img = null;
+  if (m.poster) { img = el('img'); img.src = m.poster; img.alt = ''; img.onerror = () => img.remove(); }
+  return el('article', 'movie', img,
+    el('div', 'body', el('h2', '', m.name), el('div', 'dim', m.facts), ...m.showings.map((s) => showingRow(s, now))));
+}
+
+let latest = 0;
+async function load() {
+  const run = ++latest;
+  $('list').replaceChildren();
+  if (!$('town').value.trim()) { $('status').textContent = 'Enter your town to see what starts soon.'; return; }
+  $('status').textContent = 'Finding showings… the first search can take a few seconds.';
+  for (const id of fields) localStorage.setItem(id, $(id).value);
+  try {
+    const res = await fetch('/api/soon?' + new URLSearchParams(fields.map((id) => [id, $(id).value])));
+    const data = await res.json();
+    if (run !== latest) return;
+    if (!res.ok) { $('status').textContent = data.error; return; }
+    const n = data.movies.length;
+    const at = new Date(data.now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('status').textContent = [n ? `${n} movie${n === 1 ? '' : 's'} starting soon, as of ${at}.`
+      : `Nothing found as of ${at}. Try a longer time or distance.`, ...data.notes].join(' ');
+    $('list').replaceChildren(...data.movies.map((m) => movieCard(m, data.now)));
+  } catch {
+    if (run === latest) $('status').textContent = "Couldn't reach the app. Is the server window still open?";
+  }
+}
+$('form').onsubmit = (e) => { e.preventDefault(); load(); };
+load();
+</script>
+</html>
